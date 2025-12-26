@@ -4,6 +4,8 @@ const ejs = require('ejs');
 const path = require('path');
 const axios = require('axios');
 
+const EXCEL_FILE_PATH = path.join(__dirname, 'test.xlsx');
+
 const app = express();
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'ejs');
@@ -11,24 +13,35 @@ app.set('view engine', 'ejs');
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'views/public')));
-app.use(express.static('D:/Search_by_Excel_file'));
+
+function getWorkbookData() {
+  const workbook = xlsx.readFile(EXCEL_FILE_PATH);
+  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+  const data = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
+
+  return { workbook, worksheet, data };
+}
+
+function findRowsByTerm(searchTerm) {
+  const normalizedTerm = searchTerm?.toString().trim().toLowerCase();
+  const { data } = getWorkbookData();
+
+  if (!normalizedTerm) {
+    return { columns: data[0] ?? [], rows: [] };
+  }
+
+  const rows = data
+    .slice(1)
+    .filter(row => row.some(cell => cell?.toString().toLowerCase().includes(normalizedTerm)));
+
+  return { columns: data[0] ?? [], rows };
+}
 
 app.get('/search', (req, res) => {
-  const searchTerm = req.query.term;
-  const workbook = xlsx.readFile('D:/Search_by_Excel_file/test.xlsx');
-  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-  const columnNames = Object.keys(worksheet);
-  const data = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
-  const matchingRows = data.filter((row, index) => {
-    if (index === 0) {
-      return false;
-    }
-    return row.some(cell =>
-      cell.toString().toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  });
-  const noResults = matchingRows.length === 0;
-  res.render('results', { columns: data[0], rows: matchingRows, noResults });
+  const { columns, rows } = findRowsByTerm(req.query.term);
+  const noResults = rows.length === 0;
+
+  res.render('results', { columns, rows, noResults });
 });
 
 async function fetchShabbatTimes() {
@@ -50,11 +63,9 @@ async function fetchShabbatTimes() {
 
 app.get('/', async (req, res) => {
   try {
-    const workbook = xlsx.readFile('D:/Search_by_Excel_file/test.xlsx');
-    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-    const columnNames = Object.keys(worksheet);
+    const { data } = getWorkbookData();
 
-    const formFields = columnNames.map(column => {
+    const formFields = (data[0] ?? []).map(column => {
       return `<input type="text" name="${column}" placeholder="${column}" required>`;
     });
 
@@ -78,30 +89,19 @@ app.get('/', async (req, res) => {
 });
 
 app.post('/search', (req, res) => {
-  const searchTerm = req.body.term;
-  const workbook = xlsx.readFile('D:/Search_by_Excel_file/test.xlsx');
-  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-  const data = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
-  const matchingRows = data.filter((row, index) => {
-    if (index === 0) {
-      return false;
-    }
-    return row.some(cell =>
-      cell.toString().toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  });
-  const noResults = matchingRows.length === 0;
-  res.render('results', { columns: data[0], rows: matchingRows, noResults });
+  const { columns, rows } = findRowsByTerm(req.body.term);
+  const noResults = rows.length === 0;
+
+  res.render('results', { columns, rows, noResults });
 });
 
 // Function to write form data to Excel
 app.post('/write-to-excel', (req, res) => {
   const data = req.body; // נתוני הטופס שנשלחו
   console.log(data);
-  const workbook = xlsx.readFile('D:/Search_by_Excel_file/test.xlsx');
-  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-  const newRow = xlsx.utils.sheet_add_json(worksheet, [data], { skipHeader: true, origin: -1 });
-  xlsx.writeFile(workbook, 'D:/Search_by_Excel_file/test.xlsx');
+  const { workbook, worksheet } = getWorkbookData();
+  xlsx.utils.sheet_add_json(worksheet, [data], { skipHeader: true, origin: -1 });
+  xlsx.writeFile(workbook, EXCEL_FILE_PATH);
   res.sendStatus(200); // תשובת ההצלחה של הבקשה
 });
 
@@ -144,19 +144,16 @@ function writeToExcel(event) {
 app.post('/add-book', (req, res) => {
   const data = req.body; // נתוני הטופס שנשלחו
   console.log(data);
-  const workbook = xlsx.readFile('D:/Search_by_Excel_file/test.xlsx');
-  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-  const newRow = xlsx.utils.sheet_add_json(worksheet, [data], { skipHeader: true, origin: -1 });
-  xlsx.writeFile(workbook, 'D:/Search_by_Excel_file/test.xlsx');
+  const { workbook, worksheet } = getWorkbookData();
+  xlsx.utils.sheet_add_json(worksheet, [data], { skipHeader: true, origin: -1 });
+  xlsx.writeFile(workbook, EXCEL_FILE_PATH);
   res.redirect('/'); // Redirect the user back to the home page
 });
 
 app.post('/delete-row', (req, res) => {
   const rowIndex = req.body.rowIndex;
   console.log("rowIndex:", rowIndex);
-  let workbook = xlsx.readFile('D:/Search_by_Excel_file/test.xlsx');
-  const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-  const data = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
+  const { workbook, data } = getWorkbookData();
 
   // מחיקת השורה מהמערך
   data.splice(rowIndex, 1);
@@ -166,7 +163,7 @@ app.post('/delete-row', (req, res) => {
   workbook.Sheets[workbook.SheetNames[0]] = newWorksheet;
 
   // שמירת הגיליון המעודכן לקובץ
-  xlsx.writeFile(workbook, 'D:/Search_by_Excel_file/test.xlsx');
+  xlsx.writeFile(workbook, EXCEL_FILE_PATH);
 
   res.redirect('/');
 });
